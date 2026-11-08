@@ -1,5 +1,9 @@
 {
   "name": "hotel-booking",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "express": "^5.3.0",
+    "pg": "^8.23.1"
+  }
 }
