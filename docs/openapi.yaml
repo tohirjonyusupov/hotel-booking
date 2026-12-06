@@ -91,11 +91,11 @@ paths:
       description: Four counters for measuring the search. They start at 0 when the app starts and count this running app only (each instance has its own). databaseQueries counts every question the reservation store sends to PostgreSQL.
       responses:
         "200":
-          description: The four counters.
+          description: Search counters and notification queue counters.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Stats" }
-              example: { searches: 1000, databaseQueries: 2000, cacheHits: 0, cacheMisses: 0 }
+              example: { searches: 1000, databaseQueries: 2000, cacheHits: 0, cacheMisses: 0, queued: 3, working: 1, completed: 20, refused: 0 }
 
 components:
   schemas:
@@ -146,12 +146,16 @@ components:
         detail: { type: string }
     Stats:
       type: object
-      required: [searches, databaseQueries, cacheHits, cacheMisses]
+      required: [searches, databaseQueries, cacheHits, cacheMisses, queued, working, completed, refused]
       properties:
         searches: { type: integer, minimum: 0, description: Answers of GET /rooms/availability that reached the search. }
         databaseQueries: { type: integer, minimum: 0, description: Questions the reservation store sent to PostgreSQL. }
         cacheHits: { type: integer, minimum: 0, description: Searches answered from a copy in Redis. }
         cacheMisses: { type: integer, minimum: 0, description: Searches that found no copy and asked PostgreSQL. }
+        queued: { type: integer, minimum: 0, description: Confirmation notifications waiting in the bounded queue. }
+        working: { type: integer, minimum: 0, description: Confirmation notifications currently being sent. }
+        completed: { type: integer, minimum: 0, description: Confirmation notification sends that finished. }
+        refused: { type: integer, minimum: 0, description: Confirmation notifications refused because the queue was full. }
   responses:
     Problem:
       description: What went wrong, as problem details (RFC 9457).

@@ -32,7 +32,7 @@ function toHttp(response, result) {
   return problem(response, 400, 'InvalidDates', 'checkOut must be after checkIn.');
 }
 
-export function createApi(rooms, unitOfWork, stats, cache) {
+export function createApi(rooms, unitOfWork, stats, cache, queue = null) {
   const app = express();
   app.use(express.json());
 
@@ -42,7 +42,8 @@ export function createApi(rooms, unitOfWork, stats, cache) {
 
   app.get('/stats', (request, response) => {
     const { searches, databaseQueries, cacheHits, cacheMisses } = stats;
-    response.json({ searches, databaseQueries, cacheHits, cacheMisses });
+    const queueStats = queue?.counters ?? { queued: 0, working: 0, completed: 0, refused: 0 };
+    response.json({ searches, databaseQueries, cacheHits, cacheMisses, ...queueStats });
   });
 
   app.get('/rooms/availability', async (request, response) => {

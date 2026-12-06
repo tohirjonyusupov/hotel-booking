@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { SmsNotificationSender } from '../src/notifications/internal/sms.js';
+import { EmailNotificationSender } from '../src/notifications/internal/email.js';
+import { QueuedNotificationSender } from '../src/notifications/internal/queued.js';
 import { BookingService, DateRange, Guest } from '../src/reservations/index.js';
 import { Reservation } from '../src/reservations/domain.js';
 import { InMemoryReservationStore } from '../src/reservations/internal/store.js';
@@ -108,4 +110,47 @@ test('a direct second save for the same room refuses overlap', () => {
   store.save(new Reservation('R101', maya, r7, nov(12, 14)));
   assert.throws(() => store.save(new Reservation('R102', omar, r7, nov(12, 14))));
   assert.equal(store.count, 1);
+});
+
+// Tests for notification senders
+test('QueuedNotificationSender queues notifications', async () => {
+  const sender = new QueuedNotificationSender();
+  const service = new BookingService([r7, r8], new InMemoryReservationStore(), sender);
+  await service.reserve(maya, r7, nov(12, 14));
+  assert.equal(sender.queue.length, 1);
+});
+
+test('EmailNotificationSender sends an email', async () => {
+  const sender = new EmailNotificationSender();
+  const service = new BookingService([r7, r8], new InMemoryReservationStore(), sender);
+  await service.reserve(maya, r7, nov(12, 14));
+  assert.equal(sender.sent.length, 1);
+});
+
+test('queued confirmation is handed off without waiting for the mail server', async () => {
+  const mail = new EmailNotificationSender(0.1);
+  const queue = new QueuedNotificationSender(mail, 10);
+  const service = new BookingService([r7, r8], new InMemoryReservationStore(), queue);
+  const started = Date.now();
+  const result = await service.reserve(maya, r7, nov(12, 14));
+  assert.equal(result.outcome, 'Accepted');
+  assert.ok(Date.now() - started < 100);
+});
+
+test('a bounded queue refuses work and reports it', () => {
+  const mail = new EmailNotificationSender(1);
+  const queue = new QueuedNotificationSender(mail, 1);
+  assert.equal(queue.sendConfirmation({ reservationId: 'R101' }), true);
+  assert.equal(queue.sendConfirmation({ reservationId: 'R102' }), true);
+  assert.equal(queue.sendConfirmation({ reservationId: 'R103' }), false);
+  assert.equal(queue.counters.refused, 1);
+});
+
+test('draining waits for queued mail work', async () => {
+  const mail = new EmailNotificationSender(0.02);
+  const queue = new QueuedNotificationSender(mail, 10);
+  queue.sendConfirmation({ reservationId: 'R101' });
+  await queue.drain();
+  assert.equal(queue.counters.working, 0);
+  assert.equal(queue.counters.completed, 1);
 });

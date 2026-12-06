@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { createApi } from './src/api.js';
 import { Stats, CountingReservationStore } from './src/stats.js';
 import { EmailNotificationSender } from './src/notifications/internal/email.js';
+import { QueuedNotificationSender } from './src/notifications/internal/queued.js';
 import { BookingService } from './src/reservations/index.js';
 import { InMemoryReservationStore } from './src/reservations/internal/store.js';
 import { PostgresReservationStore } from './src/reservations/internal/postgres-store.js';

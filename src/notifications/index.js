@@ -1,9 +1,9 @@
 // Notifications: telling guests what happened. This file is the module's public contract.
 //
-// A notification sender keeps one promise (JavaScript has no interface keyword):
+// A notification sender keeps one async contract (JavaScript has no interface keyword):
 //
-//   sendConfirmation(confirmation)   tell this guest their booking is confirmed,
-//                                    or throw when the message cannot be sent
+//   sendConfirmation(confirmation)   queue or send this guest's confirmation,
+//                                    or throw/return false when it cannot be accepted
 
 // Notifications' own message: it no longer needs the Reservation class.
 export class Confirmation {

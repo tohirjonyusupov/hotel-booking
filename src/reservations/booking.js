@@ -49,8 +49,9 @@ export class BookingService {
     }
 
     try {
-      this.notifications.sendConfirmation(
+      const queued = await this.notifications.sendConfirmation(
         new Confirmation(reservation.id, guest.email, room.number, stay.checkIn, stay.checkOut));
+      if (queued === false) return new BookingResult('Accepted', reservation.id, true);
     } catch {
       return new BookingResult('Accepted', reservation.id, true);
     }
