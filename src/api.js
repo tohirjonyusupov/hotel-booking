@@ -32,7 +32,7 @@ function toHttp(response, result) {
   return problem(response, 400, 'InvalidDates', 'checkOut must be after checkIn.');
 }
 
-export function createApi(rooms, unitOfWork, stats) {
+export function createApi(rooms, unitOfWork, stats, cache) {
   const app = express();
   app.use(express.json());
 
@@ -57,15 +57,42 @@ export function createApi(rooms, unitOfWork, stats) {
     }
 
     stats.searches++;
-    const free = await unitOfWork(service => service.findFreeRooms(stay));
+    let free;
+    let key = null;
+    if (cache) {
+      try {
+        key = await cache.key(checkIn, checkOut);
+        const cached = await cache.get(key);
+        if (cached !== null) {
+          stats.cacheHits++;
+          const numbers = cached.split(',');
+          free = rooms.filter(room => numbers.includes(room.number));
+        } else {
+          stats.cacheMisses++;
+        }
+      } catch {
+        stats.cacheMisses++;
+      }
+    }
+    if (!free) {
+      free = await unitOfWork(service => service.findFreeRooms(stay));
+      if (cache && key) {
+        try {
+          await cache.set(key, free.map(room => room.number).sort().join(','));
+        } catch {
+          // PostgreSQL remains the source of truth if Redis is unavailable.
+        }
+      }
+    }
     const rest = free.filter(room => room.number > after).sort((a, b) => (a.number < b.number ? -1 : 1));
     const page = rest.slice(0, Number(limit));
-    response.json({
+    const result = {
       checkIn,
       checkOut,
       rooms: page.map(room => ({ number: room.number, type: room.type })),
       next: rest.length > page.length ? page.at(-1).number : null,
-    });
+    };
+    response.json(result);
   });
 
   app.post('/reservations', async (request, response) => {
@@ -81,12 +108,18 @@ export function createApi(rooms, unitOfWork, stats) {
 
     const result = await unitOfWork(service =>
       service.reserve(new Guest(body.guestName, body.guestEmail), room, new DateRange(start, end)));
+    if (result.outcome === 'Accepted' && cache) {
+      try { await cache.invalidate(); } catch { /* PostgreSQL remains the source of truth. */ }
+    }
     toHttp(response, result);
   });
 
   app.delete('/reservations/:id', async (request, response) => {
     const cancelled = await unitOfWork(service => service.cancel(request.params.id));
     if (!cancelled) return problem(response, 404, 'NotFound', `There is no confirmed reservation ${request.params.id}.`);
+    if (cache) {
+      try { await cache.invalidate(); } catch { /* PostgreSQL remains the source of truth. */ }
+    }
     response.status(204).end();
   });
 

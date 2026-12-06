@@ -10,6 +10,8 @@ import { PostgresReservationStore } from './src/reservations/internal/postgres-s
 import { Room } from './src/rooms/index.js';
 import { InMemoryRoomCatalog } from './src/rooms/internal/catalog.js';
 import { PostgresRoomCatalog } from './src/rooms/internal/postgres-catalog.js';
+import { createClient } from 'redis';
+import { AvailabilityCache, InMemoryKeyValueStore, RedisKeyValueStore } from './src/api-cache.js';
 
 export async function runApi() {
   const pool = new pg.Pool({
@@ -33,6 +35,22 @@ export async function runApi() {
   }
 
   const stats = new Stats();
+  let cache;
+  try {
+    const redis = await createClient({
+      socket: {
+        host: 'localhost',
+        port: Number(process.env.HOTEL_REDIS_PORT ?? 6379),
+        reconnectStrategy: false,
+      },
+    })
+      .on('error', error => console.error(error.message))
+      .connect();
+    cache = new AvailabilityCache(new RedisKeyValueStore(redis));
+  } catch {
+    cache = new AvailabilityCache(new InMemoryKeyValueStore());
+  }
+
   const email = new EmailNotificationSender();
   const memoryStore = new InMemoryReservationStore();
   const unitOfWork = async work => {
@@ -49,7 +67,7 @@ export async function runApi() {
     return result;
   };
 
-  const app = createApi(rooms, unitOfWork, stats);
+  const app = createApi(rooms, unitOfWork, stats, cache);
   return app.listen(5080, 'localhost', () => {
     console.log('Listening on http://localhost:5080');
   });
