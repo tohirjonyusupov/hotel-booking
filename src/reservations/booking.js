@@ -1,5 +1,6 @@
 import { Confirmation } from '../notifications/index.js';
 import { Reservation } from './domain.js';
+import { OverlapRejected } from './internal/store.js';
 
 // A pause that lets other requests run while this one waits.
 const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
@@ -25,30 +26,39 @@ export class BookingService {
     this.slowStepMs = slowStepMs;
   }
 
-  findFreeRooms(stay) {
-    return this.rooms.filter(room => !this.store.hasOverlap(room, stay));
+  async findFreeRooms(stay) {
+    const free = [];
+    for (const room of this.rooms) {
+      if (!await this.store.hasOverlap(room, stay)) free.push(room);
+    }
+    return free;
   }
 
   async reserve(guest, room, stay) {
     if (!stay.isValid()) return new BookingResult('InvalidDates');
-    if (this.store.hasOverlap(room, stay)) return new BookingResult('Unavailable');
+    if (await this.store.hasOverlap(room, stay)) return new BookingResult('Unavailable');
 
-    await wait(this.slowStepMs); // zero normally; the race demo makes this step slow
+    await wait(this.slowStepMs);
 
-    const reservation = new Reservation(`R${101 + this.store.count}`, guest, room, stay);
-    this.store.save(reservation);
+    const reservation = new Reservation(await this.store.nextReservationId(), guest, room, stay);
     try {
-      // Notifications gets its own message: the five fields it needs, not the Reservation.
+      await this.store.save(reservation);
+    } catch (error) {
+      if (error instanceof OverlapRejected) return new BookingResult('Unavailable');
+      throw error;
+    }
+
+    try {
       this.notifications.sendConfirmation(
         new Confirmation(reservation.id, guest.email, room.number, stay.checkIn, stay.checkOut));
     } catch {
-      // R6: the booking is already saved, so a failed message must not undo or hide it.
       return new BookingResult('Accepted', reservation.id, true);
     }
     return new BookingResult('Accepted', reservation.id);
   }
 
-  cancel(reservationId) {
-    return this.store.find(reservationId)?.cancel() ?? false;
+  async cancel(reservationId) {
+    const reservation = await this.store.find(reservationId);
+    return reservation?.cancel() ?? false;
   }
 }

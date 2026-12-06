@@ -53,23 +53,26 @@ export async function runApi() {
 
   const email = new EmailNotificationSender();
   const memoryStore = new InMemoryReservationStore();
+  const slowStepMs = Number(process.env.HOTEL_SLOW_STEP ?? 0);
   const unitOfWork = async work => {
     if (!usePostgres) {
       const store = memoryStore;
-      const service = new BookingService(rooms, new CountingReservationStore(store, stats), email);
-      return work(service);
+      const service = new BookingService(rooms, new CountingReservationStore(store, stats), email, slowStepMs);
+      const result = await work(service);
+      return result;
     }
 
     const store = new PostgresReservationStore(pool, rooms);
     const countedStore = new CountingReservationStore(store, stats);
-    const result = await work(new BookingService(rooms, countedStore, email));
+    const result = await work(new BookingService(rooms, countedStore, email, slowStepMs));
     await store.saveChanges();
     return result;
   };
 
   const app = createApi(rooms, unitOfWork, stats, cache);
-  return app.listen(5080, 'localhost', () => {
-    console.log('Listening on http://localhost:5080');
+  const port = Number(process.env.HOTEL_PORT ?? 5080);
+  return app.listen(port, 'localhost', () => {
+    console.log(`Listening on http://localhost:${port}`);
   });
 }
 

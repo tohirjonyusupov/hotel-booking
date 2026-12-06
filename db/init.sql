@@ -2,6 +2,10 @@
 -- Rooms owns the rooms table and Reservations owns the reservations table, so there is no foreign key
 -- between them: each module keeps its own data (L03).
 
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+CREATE SEQUENCE reservation_id_seq START WITH 101;
+
 CREATE TABLE rooms (
     number text PRIMARY KEY,
     type   text NOT NULL
@@ -15,7 +19,12 @@ CREATE TABLE reservations (
     check_in    date NOT NULL,
     check_out   date NOT NULL,
     status      text NOT NULL CHECK (status IN ('Confirmed', 'Cancelled')),
-    CHECK (check_out > check_in)
+    CHECK (check_out > check_in),
+    CONSTRAINT no_overlapping_confirmed_reservations
+        EXCLUDE USING gist (
+            room WITH =,
+            daterange(check_in, check_out, '[)') WITH &&
+        ) WHERE (status = 'Confirmed')
 );
 
 INSERT INTO rooms (number, type) VALUES ('R7', 'Standard'), ('R8', 'Deluxe');

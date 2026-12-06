@@ -5,6 +5,7 @@ import test from 'node:test';
 
 import { SmsNotificationSender } from '../src/notifications/internal/sms.js';
 import { BookingService, DateRange, Guest } from '../src/reservations/index.js';
+import { Reservation } from '../src/reservations/domain.js';
 import { InMemoryReservationStore } from '../src/reservations/internal/store.js';
 import { Room } from '../src/rooms/index.js';
 
@@ -64,8 +65,8 @@ test('check-out must be after check-in', async () => {
 test('cancelling frees the room again', async () => {
   const { service } = newService();
   await service.reserve(maya, r7, nov(12, 14));
-  assert.equal(service.cancel('R101'), true);
-  assert.ok(service.findFreeRooms(nov(12, 14)).some(room => room.equals(r7)));
+  assert.equal(await service.cancel('R101'), true);
+  assert.ok((await service.findFreeRooms(nov(12, 14))).some(room => room.equals(r7)));
 });
 
 test('one confirmation per accepted booking', async () => {
@@ -89,4 +90,22 @@ test('SMS confirmations need no change to BookingService', async () => {
   const service = new BookingService([r7, r8], new InMemoryReservationStore(), sms);
   await service.reserve(maya, r7, nov(12, 14));
   assert.equal(sms.sent, 1);
+});
+
+test('two simultaneous bookings allow only one accepted result', async () => {
+  const { service, store } = newService();
+  const serviceWithPause = new BookingService([r7, r8], store, new FakeNotificationSender(), 20);
+  const results = await Promise.all([
+    serviceWithPause.reserve(maya, r7, nov(12, 14)),
+    serviceWithPause.reserve(omar, r7, nov(12, 14)),
+  ]);
+  assert.deepEqual(results.map(result => result.outcome).sort(), ['Accepted', 'Unavailable']);
+  assert.equal(store.count, 1);
+});
+
+test('a direct second save for the same room refuses overlap', () => {
+  const store = new InMemoryReservationStore();
+  store.save(new Reservation('R101', maya, r7, nov(12, 14)));
+  assert.throws(() => store.save(new Reservation('R102', omar, r7, nov(12, 14))));
+  assert.equal(store.count, 1);
 });

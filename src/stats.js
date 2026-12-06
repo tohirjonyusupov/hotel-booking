@@ -21,6 +21,11 @@ export class CountingReservationStore {
     return this.#store.count;
   }
 
+  nextReservationId() {
+    this.#stats.databaseQueries++;
+    return this.#store.nextReservationId();
+  }
+
   hasOverlap(room, stay) {
     this.#stats.databaseQueries++;
     return this.#store.hasOverlap(room, stay);

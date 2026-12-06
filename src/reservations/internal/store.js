@@ -2,12 +2,14 @@
 // contract is written down here and every store keeps to it:
 //
 //   count                       how many reservations are saved
+//   nextReservationId()         the next id from the store's id source
 //   hasOverlap(room, stay)      is a Confirmed reservation already using those nights?
-//   save(reservation)           keep this reservation
+//   save(reservation)           keep this reservation, or refuse an overlap
 //   find(id)                    the reservation with that id, or null
 //   countConfirmed(room, stay)  how many Confirmed reservations use those nights
-//
-// Today a list in memory; from P07 a database with the same five members.
+
+export class OverlapRejected extends Error {}
+
 export class InMemoryReservationStore {
   #rows = [];
 
@@ -15,11 +17,18 @@ export class InMemoryReservationStore {
     return this.#rows.length;
   }
 
+  nextReservationId() {
+    return `R${101 + this.count}`;
+  }
+
   hasOverlap(room, stay) {
     return this.#rows.some(row => row.blocks(room, stay));
   }
 
   save(reservation) {
+    if (this.#rows.some(row => row.blocks(reservation.room, reservation.stay))) {
+      throw new OverlapRejected();
+    }
     this.#rows.push(reservation);
   }
 
