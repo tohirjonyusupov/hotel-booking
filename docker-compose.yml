@@ -1,4 +1,4 @@
-# The hotel booking app’s database and cache. Start: docker compose up -d   Stop: docker compose down
+# The hotel booking app's database and cache. Start: docker compose up -d   Stop: docker compose down
 services:
   db:
     image: postgres:18
@@ -6,11 +6,46 @@ services:
       POSTGRES_DB: hotel
       POSTGRES_USER: hotel
       POSTGRES_PASSWORD: hotel       # for your laptop only
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=10
+      - -c
+      - hba_file=/docker-entrypoint-initdb.d/pg_hba.conf
     ports:
       - "5432:5432"
     volumes:
-      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro   # runs once, on the first start
-      - hotel-data:/var/lib/postgresql                          # the data survives a restart
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./db/pg_hba.conf:/docker-entrypoint-initdb.d/pg_hba.conf:ro
+      - hotel-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hotel -d hotel"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  replica:
+    image: postgres:18
+    environment:
+      PGDATA: /var/lib/postgresql/replica
+      PGPASSWORD: hotel
+    command:
+      - bash
+      - -lc
+      - |
+        rm -rf "$PGDATA"/*
+        pg_basebackup -h db -D "$PGDATA" -U hotel -R -X stream -P -w
+        echo "primary_conninfo = 'host=db port=5432 user=hotel password=hotel'" >> "$PGDATA/postgresql.auto.conf"
+        exec postgres
+    ports:
+      - "5433:5432"
+    volumes:
+      - hotel-replica-data:/var/lib/postgresql/replica
+    depends_on:
+      db:
+        condition: service_healthy
 
   cache:
     image: redis:8
@@ -19,3 +54,4 @@ services:
 
 volumes:
   hotel-data:
+  hotel-replica-data:

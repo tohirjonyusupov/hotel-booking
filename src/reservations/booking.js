@@ -114,6 +114,10 @@ export class BookingService {
     return new BookingResult('Accepted', reservation.id);
   }
 
+  async findReservation(reservationId) {
+    return await this.store.find(reservationId);
+  }
+
   async cancel(reservationId) {
     const reservation = await this.store.find(reservationId);
     return reservation?.cancel() ?? false;

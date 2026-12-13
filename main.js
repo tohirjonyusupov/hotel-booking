@@ -13,11 +13,19 @@ import { InMemoryRoomCatalog } from './src/rooms/internal/catalog.js';
 import { PostgresRoomCatalog } from './src/rooms/internal/postgres-catalog.js';
 import { createClient } from 'redis';
 import { AvailabilityCache, InMemoryKeyValueStore, RedisKeyValueStore } from './src/api-cache.js';
+import { ReadYourWritesRouter } from './src/read-router.js';
 
 export async function runApi() {
   const pool = new pg.Pool({
     host: 'localhost',
     port: Number(process.env.HOTEL_DB_PORT ?? 5432),
+    database: 'hotel',
+    user: 'hotel',
+    password: 'hotel',
+  });
+  const replicaPool = new pg.Pool({
+    host: 'localhost',
+    port: Number(process.env.HOTEL_REPLICA_DB_PORT ?? 5433),
     database: 'hotel',
     user: 'hotel',
     password: 'hotel',
@@ -70,7 +78,23 @@ export async function runApi() {
     return result;
   };
 
-  const app = createApi(rooms, unitOfWork, stats, cache);
+  const replicaUnitOfWork = async work => {
+    if (!usePostgres) {
+      const store = memoryStore;
+      return await work(new BookingService(rooms, new CountingReservationStore(store, stats), email, slowStepMs));
+    }
+    const store = new PostgresReservationStore(replicaPool, rooms);
+    const countedStore = new CountingReservationStore(store, stats);
+    try {
+      return await work(new BookingService(rooms, countedStore, email, slowStepMs));
+    } catch (error) {
+      // A stopped replica is a read availability issue; fall back to the source of truth.
+      return await unitOfWork(work);
+    }
+  };
+
+  const readRouter = new ReadYourWritesRouter(unitOfWork, replicaUnitOfWork);
+  const app = createApi(rooms, unitOfWork, stats, cache, null, replicaUnitOfWork, readRouter);
   const port = Number(process.env.HOTEL_PORT ?? 5080);
   return app.listen(port, 'localhost', () => {
     console.log(`Listening on http://localhost:${port}`);

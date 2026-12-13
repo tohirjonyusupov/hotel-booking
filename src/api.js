@@ -32,7 +32,7 @@ function toHttp(response, result) {
   return problem(response, 400, 'InvalidDates', 'checkOut must be after checkIn.');
 }
 
-export function createApi(rooms, unitOfWork, stats, cache, queue = null) {
+export function createApi(rooms, unitOfWork, stats, cache, queue = null, replicaUnitOfWork = null, readRouter = null) {
   const app = express();
   app.use(express.json());
 
@@ -96,6 +96,27 @@ export function createApi(rooms, unitOfWork, stats, cache, queue = null) {
     response.json(result);
   });
 
+  app.get('/reservations/:id', async (request, response) => {
+    let route = readRouter?.route?.(request) ?? unitOfWork;
+    if (route === 'primary') route = unitOfWork;
+    if (route === 'replica') route = replicaUnitOfWork ?? unitOfWork;
+    if (route === true) route = unitOfWork;
+    if (route === false) route = replicaUnitOfWork ?? unitOfWork;
+    if (typeof route !== 'function') route = replicaUnitOfWork ?? unitOfWork;
+
+    const reservation = await route(service => service.findReservation(request.params.id));
+    if (!reservation) return problem(response, 404, 'NotFound', `There is no reservation ${request.params.id}.`);
+    response.json({
+      id: reservation.id,
+      guestName: reservation.guest.name,
+      guestEmail: reservation.guest.email,
+      room: reservation.room.number,
+      checkIn: reservation.stay.checkIn.toISOString().slice(0, 10),
+      checkOut: reservation.stay.checkOut.toISOString().slice(0, 10),
+      status: reservation.status,
+    });
+  });
+
   app.post('/reservations', async (request, response) => {
     const body = request.body;
     if (typeof body !== 'object' || body === null || !fields.every(field => typeof body[field] === 'string' && body[field] !== '')) {
@@ -127,8 +148,11 @@ export function createApi(rooms, unitOfWork, stats, cache, queue = null) {
       }
       throw error;
     }
-    if (result.outcome === 'Accepted' && cache) {
-      try { await cache.invalidate(); } catch { /* PostgreSQL remains the source of truth. */ }
+    if (result.outcome === 'Accepted') {
+      readRouter?.markWrite?.(response);
+      if (cache) {
+        try { await cache.invalidate(); } catch { /* PostgreSQL remains the source of truth. */ }
+      }
     }
     toHttp(response, result);
   });
@@ -136,6 +160,7 @@ export function createApi(rooms, unitOfWork, stats, cache, queue = null) {
   app.delete('/reservations/:id', async (request, response) => {
     const cancelled = await unitOfWork(service => service.cancel(request.params.id));
     if (!cancelled) return problem(response, 404, 'NotFound', `There is no confirmed reservation ${request.params.id}.`);
+    readRouter?.markWrite?.(response);
     if (cache) {
       try { await cache.invalidate(); } catch { /* PostgreSQL remains the source of truth. */ }
     }

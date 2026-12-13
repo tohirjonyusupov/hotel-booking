@@ -2,6 +2,8 @@
 -- Rooms owns the rooms table and Reservations owns the reservations table, so there is no foreign key
 -- between them: each module keeps its own data (L03).
 
+ALTER SYSTEM SET wal_level = replica;
+ALTER SYSTEM SET hba_file = '/docker-entrypoint-initdb.d/pg_hba.conf';
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 
 CREATE SEQUENCE reservation_id_seq START WITH 101;
