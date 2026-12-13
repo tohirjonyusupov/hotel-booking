@@ -29,6 +29,13 @@ CREATE TABLE reservations (
         ) WHERE (status = 'Confirmed')
 );
 
+CREATE TABLE coordinator_decisions (
+    transaction_id text PRIMARY KEY,
+    status text NOT NULL CHECK (status IN ('Prepared', 'Committed', 'Aborted')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE idempotency_keys (
     key            text PRIMARY KEY,
     request_hash   text NOT NULL,

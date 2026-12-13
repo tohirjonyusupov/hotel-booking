@@ -47,6 +47,27 @@ services:
       db:
         condition: service_healthy
 
+  payments:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: payments
+      POSTGRES_USER: hotel
+      POSTGRES_PASSWORD: hotel
+    command:
+      - postgres
+      - -c
+      - max_prepared_transactions=20
+    ports:
+      - "5434:5432"
+    volumes:
+      - ./db/payments.sql:/docker-entrypoint-initdb.d/payments.sql:ro
+      - hotel-payments-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hotel -d payments"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
   cache:
     image: redis:8
     ports:
@@ -55,3 +76,4 @@ services:
 volumes:
   hotel-data:
   hotel-replica-data:
+  hotel-payments-data:

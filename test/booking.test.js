@@ -11,6 +11,8 @@ import { Reservation } from '../src/reservations/domain.js';
 import { InMemoryReservationStore } from '../src/reservations/internal/store.js';
 import { Room } from '../src/rooms/index.js';
 import { retryWithBackoff } from '../src/retry.js';
+import { TwoPhaseCoordinator, InMemoryCoordinatorDecisions } from '../src/two-phase.js';
+import { TwoPhaseBookingUnitOfWork, InMemoryReservationParticipant, InMemoryPaymentParticipant } from '../src/two-phase-unit.js';
 
 const r7 = new Room('R7', 'Standard');
 const r8 = new Room('R8', 'Deluxe');
@@ -172,6 +174,43 @@ test('reusing a key for a different request is reported', async () => {
   await assert.rejects(
     () => service.reserve(omar, r8, nov(12, 14), 'shared-key', 'request-b'),
     error => error?.constructor?.name === 'IdempotencyKeyMismatch');
+});
+
+test('two-phase commit commits both reservation and payment', async () => {
+  const coordinator = new TwoPhaseCoordinator(new InMemoryCoordinatorDecisions());
+  const reservation = new InMemoryReservationParticipant();
+  const payment = new InMemoryPaymentParticipant();
+  const work = new TwoPhaseBookingUnitOfWork(coordinator, reservation, payment);
+  const result = await work.execute('tx-1', { id: 'R101' }, { amount: 100 });
+  assert.equal(result.status, 'Committed');
+  assert.equal(reservation.commits, 1);
+  assert.equal(payment.commits, 1);
+});
+
+test('two-phase prepare failure rolls back both', async () => {
+  const coordinator = new TwoPhaseCoordinator(new InMemoryCoordinatorDecisions());
+  const reservation = new InMemoryReservationParticipant();
+  const payment = new InMemoryPaymentParticipant();
+  payment.prepare = async () => { throw new Error('payment refused'); };
+  const work = new TwoPhaseBookingUnitOfWork(coordinator, reservation, payment);
+  await assert.rejects(() => work.execute('tx-2', { id: 'R102' }, { amount: 0 }), /payment refused/);
+  assert.equal(reservation.rollbacks, 1);
+});
+
+test('coordinator decision is durable and recoverable', async () => {
+  const decisions = new InMemoryCoordinatorDecisions();
+  const coordinator = new TwoPhaseCoordinator(decisions);
+  await coordinator.execute('tx-3', []);
+  assert.equal(await coordinator.recover('tx-3'), 'Committed');
+});
+
+test('coordinator records aborted decisions', async () => {
+  const decisions = new InMemoryCoordinatorDecisions();
+  const coordinator = new TwoPhaseCoordinator(decisions);
+  await assert.rejects(() => coordinator.execute('tx-4', [{
+    prepare: async () => { throw new Error('no promise'); },
+  }]), /no promise/);
+  assert.equal(await coordinator.recover('tx-4'), 'Aborted');
 });
 
 test('retry helper stops at its deadline', async () => {

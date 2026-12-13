@@ -30,6 +30,13 @@ export async function runApi() {
     user: 'hotel',
     password: 'hotel',
   });
+  const paymentsPool = new pg.Pool({
+    host: 'localhost',
+    port: Number(process.env.HOTEL_PAYMENTS_DB_PORT ?? 5434),
+    database: 'payments',
+    user: 'hotel',
+    password: 'hotel',
+  });
 
   let rooms;
   let usePostgres = true;

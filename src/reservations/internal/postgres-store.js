@@ -190,4 +190,31 @@ export class PostgresReservationStore {
       'UPDATE idempotency_keys SET outcome = $2, reservation_id = $3, notification_failed = $4 WHERE key = $1',
       [key, answer.outcome, answer.reservationId, answer.notificationFailed]);
   }
+
+  async prepareReservation(reservation, transactionId) {
+    const client = await this.#pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO reservations
+         (id, guest_name, guest_email, room, check_in, check_out, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [reservation.id, reservation.guest.name, reservation.guest.email, reservation.room.number,
+          reservation.stay.checkIn.toISOString().slice(0, 10), reservation.stay.checkOut.toISOString().slice(0, 10), reservation.status]);
+      await client.query(`PREPARE TRANSACTION '${String(transactionId).replace(/'/g, "''")}'`);
+    } catch (error) {
+      try { await client.query('ROLLBACK'); } catch {}
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async commitPrepared(transactionId) {
+    await this.#pool.query(`COMMIT PREPARED '${String(transactionId).replace(/'/g, "''")}'`);
+  }
+
+  async rollbackPrepared(transactionId) {
+    await this.#pool.query(`ROLLBACK PREPARED '${String(transactionId).replace(/'/g, "''")}'`);
+  }
 }
