@@ -1,5 +1,5 @@
 import { Guest, Reservation, ReservationStatus } from '../domain.js';
-import { OverlapRejected } from './store.js';
+import { OverlapRejected, IdempotencyKeyMismatch, IdempotencyKeyConflict } from './store.js';
 
 export class PostgresReservationStore {
   #pool;
@@ -91,5 +91,103 @@ export class PostgresReservationStore {
         'UPDATE reservations SET status = $2 WHERE id = $1',
         [reservation.id, reservation.status]);
     }
+  }
+
+  async findIdempotency(key) {
+    const result = await this.#pool.query(
+      'SELECT key, request_hash, outcome, reservation_id, notification_failed FROM idempotency_keys WHERE key = $1',
+      [key]);
+    if (result.rows.length === 0) return null;
+    const row = result.rows[0];
+    return {
+      requestHash: row.request_hash,
+      answer: {
+        outcome: row.outcome,
+        reservationId: row.reservation_id,
+        notificationFailed: row.notification_failed,
+      },
+    };
+  }
+
+  async #existingOrConflict(client, key, requestHash) {
+    const result = await client.query(
+      'SELECT request_hash, outcome, reservation_id, notification_failed FROM idempotency_keys WHERE key = $1',
+      [key]);
+    if (result.rows.length === 0) return null;
+    const row = result.rows[0];
+    if (row.request_hash !== requestHash) throw new IdempotencyKeyMismatch();
+    return { outcome: row.outcome, reservationId: row.reservation_id, notificationFailed: row.notification_failed };
+  }
+
+  async saveIdempotencyAnswer(key, requestHash, answer) {
+    const client = await this.#pool.connect();
+    try {
+      await client.query('BEGIN');
+      const existing = await this.#existingOrConflict(client, key, requestHash);
+      if (existing) {
+        await client.query('COMMIT');
+        throw new IdempotencyKeyConflict(existing);
+      }
+      await client.query(
+        `INSERT INTO idempotency_keys (key, request_hash, outcome, reservation_id, notification_failed)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [key, requestHash, answer.outcome, answer.reservationId, answer.notificationFailed]);
+      await client.query('COMMIT');
+      return answer;
+    } catch (error) {
+      try { await client.query('ROLLBACK'); } catch {}
+      if (error?.code === '23505') {
+        const existing = await this.findIdempotency(key);
+        if (!existing) throw error;
+        if (existing.requestHash !== requestHash) throw new IdempotencyKeyMismatch();
+        throw new IdempotencyKeyConflict(existing.answer);
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async saveIdempotent(reservation, key, requestHash) {
+    const client = await this.#pool.connect();
+    try {
+      await client.query('BEGIN');
+      const existing = await this.#existingOrConflict(client, key, requestHash);
+      if (existing) {
+        await client.query('COMMIT');
+        throw new IdempotencyKeyConflict(existing);
+      }
+      await client.query(
+        `INSERT INTO idempotency_keys (key, request_hash, outcome, reservation_id, notification_failed)
+         VALUES ($1, $2, 'Accepted', $3, false)`,
+        [key, requestHash, reservation.id]);
+      await client.query(
+        `INSERT INTO reservations
+         (id, guest_name, guest_email, room, check_in, check_out, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [reservation.id, reservation.guest.name, reservation.guest.email, reservation.room.number,
+          reservation.stay.checkIn.toISOString().slice(0, 10), reservation.stay.checkOut.toISOString().slice(0, 10), reservation.status]);
+      await client.query('COMMIT');
+      this.#pendingCount++;
+      return { outcome: 'Accepted', reservationId: reservation.id, notificationFailed: false };
+    } catch (error) {
+      try { await client.query('ROLLBACK'); } catch {}
+      if (error?.code === '23P01') throw new OverlapRejected();
+      if (error?.code === '23505') {
+        const existing = await this.findIdempotency(key);
+        if (!existing) throw error;
+        if (existing.requestHash !== requestHash) throw new IdempotencyKeyMismatch();
+        throw new IdempotencyKeyConflict(existing.answer);
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async updateIdempotencyAnswer(key, answer) {
+    await this.#pool.query(
+      'UPDATE idempotency_keys SET outcome = $2, reservation_id = $3, notification_failed = $4 WHERE key = $1',
+      [key, answer.outcome, answer.reservationId, answer.notificationFailed]);
   }
 }

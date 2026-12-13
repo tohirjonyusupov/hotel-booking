@@ -2,7 +2,7 @@
 // The HTTP API: turns HTTP requests into BookingService calls and back.
 import fs from 'node:fs';
 import express from 'express';
-import { DateRange, Guest } from './reservations/index.js';
+import { DateRange, Guest, createIdempotencyHash, IdempotencyKeyMismatch } from './reservations/index.js';
 export { Stats, CountingReservationStore } from './stats.js';
 
 const fields = ['guestName', 'guestEmail', 'room', 'checkIn', 'checkOut'];
@@ -107,8 +107,26 @@ export function createApi(rooms, unitOfWork, stats, cache, queue = null) {
     const room = rooms.find(candidate => candidate.number === body.room);
     if (!room) return problem(response, 400, 'UnknownRoom', `There is no room ${body.room}.`);
 
-    const result = await unitOfWork(service =>
-      service.reserve(new Guest(body.guestName, body.guestEmail), room, new DateRange(start, end)));
+    const idempotencyKey = request.get('Idempotency-Key')?.trim() || null;
+    const requestHash = createIdempotencyHash({
+      guestName: body.guestName,
+      guestEmail: body.guestEmail,
+      room: body.room,
+      checkIn: body.checkIn,
+      checkOut: body.checkOut,
+    });
+
+    let result;
+    try {
+      result = await unitOfWork(service =>
+        service.reserve(new Guest(body.guestName, body.guestEmail), room, new DateRange(start, end),
+          idempotencyKey, requestHash));
+    } catch (error) {
+      if (error instanceof IdempotencyKeyMismatch) {
+        return problem(response, 422, 'IdempotencyKeyMismatch', 'The idempotency key was reused with a different request.');
+      }
+      throw error;
+    }
     if (result.outcome === 'Accepted' && cache) {
       try { await cache.invalidate(); } catch { /* PostgreSQL remains the source of truth. */ }
     }

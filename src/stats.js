@@ -45,4 +45,24 @@ export class CountingReservationStore {
     this.#stats.databaseQueries++;
     return this.#store.countConfirmed(room, stay);
   }
+
+  findIdempotency(key) {
+    this.#stats.databaseQueries++;
+    return this.#store.findIdempotency(key);
+  }
+
+  saveIdempotencyAnswer(key, requestHash, answer) {
+    this.#stats.databaseQueries++;
+    return this.#store.saveIdempotencyAnswer(key, requestHash, answer);
+  }
+
+  saveIdempotent(reservation, key, requestHash) {
+    this.#stats.databaseQueries++;
+    return this.#store.saveIdempotent(reservation, key, requestHash);
+  }
+
+  updateIdempotencyAnswer(key, answer) {
+    this.#stats.databaseQueries++;
+    return this.#store.updateIdempotencyAnswer?.(key, answer);
+  }
 }

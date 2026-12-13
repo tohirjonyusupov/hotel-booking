@@ -27,4 +27,12 @@ CREATE TABLE reservations (
         ) WHERE (status = 'Confirmed')
 );
 
+CREATE TABLE idempotency_keys (
+    key            text PRIMARY KEY,
+    request_hash   text NOT NULL,
+    outcome        text NOT NULL,
+    reservation_id text,
+    notification_failed boolean NOT NULL DEFAULT false
+);
+
 INSERT INTO rooms (number, type) VALUES ('R7', 'Standard'), ('R8', 'Deluxe');

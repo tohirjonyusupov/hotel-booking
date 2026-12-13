@@ -10,6 +10,7 @@ import { BookingService, DateRange, Guest } from '../src/reservations/index.js';
 import { Reservation } from '../src/reservations/domain.js';
 import { InMemoryReservationStore } from '../src/reservations/internal/store.js';
 import { Room } from '../src/rooms/index.js';
+import { retryWithBackoff } from '../src/retry.js';
 
 const r7 = new Room('R7', 'Standard');
 const r8 = new Room('R8', 'Deluxe');
@@ -153,4 +154,31 @@ test('draining waits for queued mail work', async () => {
   await queue.drain();
   assert.equal(queue.counters.working, 0);
   assert.equal(queue.counters.completed, 1);
+});
+
+test('Maya retry with the same key gets the first booking instead of 409', async () => {
+  const { service, store } = newService();
+  const hash = 'maya-r7-key-request';
+  const first = await service.reserve(maya, r7, nov(12, 14), 'maya-key', hash);
+  const retry = await service.reserve(maya, r7, nov(12, 14), 'maya-key', hash);
+  assert.equal(String(first), 'Accepted R101');
+  assert.equal(String(retry), 'Accepted R101');
+  assert.equal(store.count, 1);
+});
+
+test('reusing a key for a different request is reported', async () => {
+  const { service } = newService();
+  await service.reserve(maya, r7, nov(12, 14), 'shared-key', 'request-a');
+  await assert.rejects(
+    () => service.reserve(omar, r8, nov(12, 14), 'shared-key', 'request-b'),
+    error => error?.constructor?.name === 'IdempotencyKeyMismatch');
+});
+
+test('retry helper stops at its deadline', async () => {
+  let attempts = 0;
+  await assert.rejects(() => retryWithBackoff(async () => {
+    attempts++;
+    throw new Error('temporary');
+  }, { baseMilliseconds: 1, maxMilliseconds: 3, deadlineMilliseconds: 15 }), /temporary/);
+  assert.ok(attempts >= 1);
 });

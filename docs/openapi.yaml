@@ -49,6 +49,12 @@ paths:
     post:
       operationId: reserve
       summary: Book a room for a stay
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Reuse the exact key to replay the first answer for the same request.
+          schema: { type: string, minLength: 1 }
       requestBody:
         required: true
         content:
@@ -65,6 +71,9 @@ paths:
         "400":
           $ref: "#/components/responses/Problem"
           description: InvalidRequest when the body is not JSON (or not sent as application/json) or a field is missing, empty or not text; InvalidDates when a date is not a date such as 2026-11-12 or checkOut is not after checkIn; UnknownRoom when the hotel has no such room.
+        "422":
+          $ref: "#/components/responses/Problem"
+          description: IdempotencyKeyMismatch when a key is reused with a different request.
         "409":
           $ref: "#/components/responses/Problem"
           description: Unavailable when the room is booked for at least one night of the stay.
@@ -140,7 +149,7 @@ components:
       properties:
         title:
           type: string
-          enum: [Unavailable, InvalidDates, UnknownRoom, InvalidRequest, NotFound]
+          enum: [Unavailable, InvalidDates, UnknownRoom, InvalidRequest, NotFound, IdempotencyKeyMismatch]
           description: The error's name. Clients compare this value; detail is for people.
         status: { type: integer }
         detail: { type: string }
