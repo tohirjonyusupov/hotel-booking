@@ -13,6 +13,11 @@ import { Room } from '../src/rooms/index.js';
 import { retryWithBackoff } from '../src/retry.js';
 import { TwoPhaseCoordinator, InMemoryCoordinatorDecisions } from '../src/two-phase.js';
 import { TwoPhaseBookingUnitOfWork, InMemoryReservationParticipant, InMemoryPaymentParticipant } from '../src/two-phase-unit.js';
+import { InMemoryOutbox, OutboxNotificationSender } from '../src/notifications/internal/outbox.js';
+import { OutboxRelay } from '../src/notifications/internal/relay.js';
+import { DedupeEmailSender, EmailNotificationSender } from '../src/notifications/internal/email.js';
+import { BookingSaga, CardCompany, InMemorySagaStore, SagaStatus } from '../src/saga.js';
+import { VersionVector, ConflictRegistry } from '../src/version-vector.js';
 
 const r7 = new Room('R7', 'Standard');
 const r8 = new Room('R8', 'Deluxe');
@@ -220,4 +225,48 @@ test('retry helper stops at its deadline', async () => {
     throw new Error('temporary');
   }, { baseMilliseconds: 1, maxMilliseconds: 3, deadlineMilliseconds: 15 }), /temporary/);
   assert.ok(attempts >= 1);
+});
+
+test('outbox relay publishes once and email dedupe skips repeat', async () => {
+  const outbox = new InMemoryOutbox();
+  const mail = new DedupeEmailSender(new EmailNotificationSender());
+  const relay = new OutboxRelay(outbox, mail);
+  const sender = new OutboxNotificationSender(outbox);
+  await sender.sendConfirmation({ reservationId: 'R101', guestEmail: 'maya@example.com' });
+  assert.equal(await relay.relayAll(), 1);
+  assert.equal(await relay.relayAll(), 0);
+  assert.equal(mail.delegate.sentCount, 1);
+});
+
+test('declined card releases held room', async () => {
+  const store = new InMemorySagaStore();
+  const saga = new BookingSaga(store, new CardCompany(true));
+  const stay = nov(12, 14);
+  const reservation = new Reservation('R101', maya, r7, stay);
+  const result = await saga.run('saga-1', reservation, 100);
+  assert.equal(result.status, SagaStatus.Declined);
+  assert.equal(store.held.has('R101'), false);
+});
+
+test('crash after charge leaves saga pending and recovery refunds', async () => {
+  const store = new InMemorySagaStore();
+  const cards = new CardCompany(false);
+  const saga = new BookingSaga(store, cards, true);
+  const reservation = new Reservation('R101', maya, r7, nov(12, 14));
+  await assert.rejects(() => saga.run('saga-2', reservation, 100), /Crash after charge/);
+  assert.equal((await store.find('saga-2')).status, SagaStatus.RefundRequired);
+  cards.refundRefused = true;
+  const refused = await saga.recover('saga-2');
+  assert.equal(refused.status, SagaStatus.RefundRequired);
+});
+
+test('version vector accepts, refuses, and keeps clashes', () => {
+  const registry = new ConflictRegistry();
+  const first = new VersionVector({ paris: 0 }).increment('paris');
+  assert.equal(registry.apply('req-1', 'paris', first, 'R7').outcome, 'Accepted');
+  assert.equal(registry.apply('req-2', 'london', new VersionVector({ london: 0 }), 'R7').outcome, 'Refused');
+  const london = new VersionVector({ london: 1 });
+  const parisCounter = new VersionVector({ paris: 1 });
+  assert.equal(registry.apply('req-3', 'london', london, 'R7', parisCounter).outcome, 'Clash');
+  assert.equal(registry.clashes.length, 3);
 });

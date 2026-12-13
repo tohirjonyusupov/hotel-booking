@@ -12,3 +12,8 @@ export class Confirmation {
     Object.freeze(this);
   }
 }
+
+// Expose outbox, relay, and idempotent email contracts publicly.
+export { InMemoryOutbox, OutboxNotificationSender } from './internal/outbox.js';
+export { OutboxRelay, PostgresOutbox, PostgresHandledEmails } from './internal/relay.js';
+export { EmailNotificationSender, IdempotentEmailNotificationSender, DedupeEmailSender } from './internal/email.js';

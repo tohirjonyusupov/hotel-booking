@@ -36,6 +36,40 @@ CREATE TABLE coordinator_decisions (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE outbox (
+    id text PRIMARY KEY,
+    type text NOT NULL,
+    payload jsonb NOT NULL,
+    published boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE emails (
+    message_id text PRIMARY KEY,
+    status text NOT NULL CHECK (status IN ('Sent', 'Skipped')),
+    handled_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE saga_runs (
+    saga_id text PRIMARY KEY,
+    status text NOT NULL CHECK (status IN ('Pending', 'Holding', 'Charging', 'Confirmed', 'Compensating', 'RefundRequired', 'Cancelled', 'Declined')),
+    reservation_id text,
+    card_action text,
+    error text,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE clashes (
+    resource text NOT NULL,
+    request_id text NOT NULL,
+    machine text NOT NULL,
+    version jsonb NOT NULL,
+    outcome text NOT NULL CHECK (outcome IN ('Accepted', 'Refused', 'Clash')),
+    detail text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (resource, request_id, machine)
+);
+
 CREATE TABLE idempotency_keys (
     key            text PRIMARY KEY,
     request_hash   text NOT NULL,

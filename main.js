@@ -14,6 +14,8 @@ import { PostgresRoomCatalog } from './src/rooms/internal/postgres-catalog.js';
 import { createClient } from 'redis';
 import { AvailabilityCache, InMemoryKeyValueStore, RedisKeyValueStore } from './src/api-cache.js';
 import { ReadYourWritesRouter } from './src/read-router.js';
+import { CardCompany, PostgresSagaStore, recoverPendingSagas } from './src/saga.js';
+import { PostgresOutbox, PostgresHandledEmails, OutboxRelay } from './src/notifications/internal/relay.js';
 
 export async function runApi() {
   const pool = new pg.Pool({
@@ -99,6 +101,13 @@ export async function runApi() {
       return await unitOfWork(work);
     }
   };
+
+  const cardCompany = new CardCompany(process.env.HOTEL_CARD_DECLINE === '1');
+  cardCompany.refundRefused = process.env.HOTEL_REFUND_REFUSED === '1';
+  if (usePostgres) {
+    const sagaStore = new PostgresSagaStore(pool);
+    await recoverPendingSagas(sagaStore, cardCompany);
+  }
 
   const readRouter = new ReadYourWritesRouter(unitOfWork, replicaUnitOfWork);
   const app = createApi(rooms, unitOfWork, stats, cache, null, replicaUnitOfWork, readRouter);

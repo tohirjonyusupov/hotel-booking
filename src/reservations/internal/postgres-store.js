@@ -33,17 +33,35 @@ export class PostgresReservationStore {
   }
 
   async save(reservation) {
+    const client = await this.#pool.connect();
     try {
-      await this.#pool.query(
+      await client.query('BEGIN');
+      await client.query(
         `INSERT INTO reservations
          (id, guest_name, guest_email, room, check_in, check_out, status)
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
         [reservation.id, reservation.guest.name, reservation.guest.email, reservation.room.number,
           reservation.stay.checkIn.toISOString().slice(0, 10), reservation.stay.checkOut.toISOString().slice(0, 10), reservation.status]);
+      await client.query(
+        `INSERT INTO outbox (id, type, payload, published)
+         VALUES ($1, 'booking-confirmation', $2::jsonb, false)
+         ON CONFLICT (id) DO NOTHING`,
+        [`confirmation-${reservation.id}`, JSON.stringify({
+          messageId: `confirmation-${reservation.id}`,
+          reservationId: reservation.id,
+          guestEmail: reservation.guest.email,
+          roomNumber: reservation.room.number,
+          checkIn: reservation.stay.checkIn.toISOString().slice(0, 10),
+          checkOut: reservation.stay.checkOut.toISOString().slice(0, 10),
+        })]);
+      await client.query('COMMIT');
       this.#pendingCount++;
     } catch (error) {
+      try { await client.query('ROLLBACK'); } catch {}
       if (error?.code === '23P01') throw new OverlapRejected();
       throw error;
+    } finally {
+      client.release();
     }
   }
 
@@ -167,6 +185,18 @@ export class PostgresReservationStore {
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
         [reservation.id, reservation.guest.name, reservation.guest.email, reservation.room.number,
           reservation.stay.checkIn.toISOString().slice(0, 10), reservation.stay.checkOut.toISOString().slice(0, 10), reservation.status]);
+      await client.query(
+        `INSERT INTO outbox (id, type, payload, published)
+         VALUES ($1, 'booking-confirmation', $2::jsonb, false)
+         ON CONFLICT (id) DO NOTHING`,
+        [`confirmation-${reservation.id}`, JSON.stringify({
+          messageId: `confirmation-${reservation.id}`,
+          reservationId: reservation.id,
+          guestEmail: reservation.guest.email,
+          roomNumber: reservation.room.number,
+          checkIn: reservation.stay.checkIn.toISOString().slice(0, 10),
+          checkOut: reservation.stay.checkOut.toISOString().slice(0, 10),
+        })]);
       await client.query('COMMIT');
       this.#pendingCount++;
       return { outcome: 'Accepted', reservationId: reservation.id, notificationFailed: false };
@@ -201,6 +231,18 @@ export class PostgresReservationStore {
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
         [reservation.id, reservation.guest.name, reservation.guest.email, reservation.room.number,
           reservation.stay.checkIn.toISOString().slice(0, 10), reservation.stay.checkOut.toISOString().slice(0, 10), reservation.status]);
+      await client.query(
+        `INSERT INTO outbox (id, type, payload, published)
+         VALUES ($1, 'booking-confirmation', $2::jsonb, false)
+         ON CONFLICT (id) DO NOTHING`,
+        [`confirmation-${reservation.id}`, JSON.stringify({
+          messageId: `confirmation-${reservation.id}`,
+          reservationId: reservation.id,
+          guestEmail: reservation.guest.email,
+          roomNumber: reservation.room.number,
+          checkIn: reservation.stay.checkIn.toISOString().slice(0, 10),
+          checkOut: reservation.stay.checkOut.toISOString().slice(0, 10),
+        })]);
       await client.query(`PREPARE TRANSACTION '${String(transactionId).replace(/'/g, "''")}'`);
     } catch (error) {
       try { await client.query('ROLLBACK'); } catch {}

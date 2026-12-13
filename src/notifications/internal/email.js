@@ -16,3 +16,20 @@ export class EmailNotificationSender {
     this.sent.push(confirmation);
   }
 }
+
+export class IdempotentEmailNotificationSender {
+  constructor(delegate = null) {
+    this.delegate = delegate ?? new EmailNotificationSender();
+    this.handled = new Set();
+  }
+
+  async sendConfirmation(confirmation) {
+    const messageId = confirmation.messageId ?? `confirmation-${confirmation.reservationId}`;
+    if (this.handled.has(messageId)) return false;
+    await this.delegate.sendConfirmation(confirmation);
+    this.handled.add(messageId);
+    return true;
+  }
+}
+
+export class DedupeEmailSender extends IdempotentEmailNotificationSender {}
